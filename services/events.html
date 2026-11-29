@@ -178,6 +178,11 @@
   .chip.active .ct { color: inherit; opacity: .7; }
 
   .tool-group { display: flex; align-items: center; gap: 4px; flex: none; }
+  .cyc-toggle { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 12.5px; cursor: pointer; user-select: none; white-space: nowrap; }
+  .cyc-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
+  .cyc-toggle input { margin: 0; accent-color: var(--gold); cursor: pointer; }
+  .cyc-toggle i { color: var(--gold); font-size: 12px; }
+  .cyc-toggle:has(input:not(:checked)) i { color: var(--muted); }
   .tool-group .divider { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
   .year-jump { position: relative; }
   .year-jump input {
@@ -524,6 +529,10 @@
       <div class="tl-toolbar">
         <div class="eras-nav" id="erasNav"></div>
         <div class="tool-group">
+          <label class="cyc-toggle" title="הצג שנות שמיטה ויובל (2503–3352)">
+            <input type="checkbox" id="cycToggle" checked /><i class="fas fa-wheat-awn"></i><span>שמיטה ויובל</span>
+          </label>
+          <span class="divider"></span>
           <div class="year-jump">
             <i class="fas fa-location-crosshairs"></i>
             <input id="yearJump" type="number" inputmode="numeric" placeholder="שנה…" title="קפיצה לשנה (Enter)" aria-label="קפיצה לשנה" />
@@ -679,8 +688,10 @@
   // starts after it. Shown up to the yovel 14 years after the churban (יחזקאל מ א, 3352);
   // the count after that (Bayit Sheni, today) is disputed (Rashi / Rambam) and left out.
   const CYCLES = { from: 2503, to: 3352 };
+  let SHOW_CYCLES = true; // toolbar checkbox; remembered per browser
+  try { SHOW_CYCLES = localStorage.getItem('timeline.showCycles') !== '0'; } catch (_) {}
   function cycleOf(y) {
-    if (y < CYCLES.from || y > CYCLES.to) return null;
+    if (!SHOW_CYCLES || y < CYCLES.from || y > CYCLES.to) return null;
     const d = y - CYCLES.from, yovel = Math.floor(d / 50) + 1, inYovel = d % 50 + 1;
     if (inYovel === 50) return { kind: 'yovel', yovel, inYovel, short: `יובל ${yovel}`, long: `שנת היובל ה-${yovel}` };
     const shmita = Math.floor((inYovel - 1) / 7) + 1, inShmita = (inYovel - 1) % 7 + 1;
@@ -844,7 +855,7 @@
       }
     }
     // shmita / yovel: yovel years whenever a year is wide enough to see, shmita years once zoomed in
-    if (view.ppy >= 0.35 && yR <= CYCLES.to && yL >= CYCLES.from) {
+    if (SHOW_CYCLES && view.ppy >= 0.35 && yR <= CYCLES.to && yL >= CYCLES.from) {
       const showShmita = view.ppy >= 1.5, showLab = view.ppy >= 0.9;
       for (let y = Math.max(CYCLES.from, Math.floor(yR) - 1); y <= Math.min(CYCLES.to, Math.ceil(yL) + 1); y++) {
         const c = cycleOf(y);
@@ -1126,6 +1137,13 @@
   $('#zoomIn').onclick = () => animateTo(view.c, clamp(view.ppy * 1.8, fitPpy(), maxPpy()), 300);
   $('#zoomOut').onclick = () => animateTo(view.c, clamp(view.ppy / 1.8, fitPpy() * .85, maxPpy()), 300);
   $('#zoomFit').onclick = () => { fitAll(); setEraChip('all'); };
+  $('#cycToggle').checked = SHOW_CYCLES;
+  $('#cycToggle').onchange = e => {
+    SHOW_CYCLES = e.target.checked;
+    try { localStorage.setItem('timeline.showCycles', SHOW_CYCLES ? '1' : '0'); } catch (_) {}
+    render();
+    if (current && current.kind === 'ev') openEvent(current.id); // refresh the open panel
+  };
   $('#yearJump').addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     const y = parseInt(e.target.value, 10);
