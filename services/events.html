@@ -1111,6 +1111,21 @@
     const span = Math.max(8, b - a);
     animateTo((a + b) / 2, clamp((W - 140) / span, fitPpy(), maxPpy()));
   }
+  // Zoom to [a, b] in the part of the timeline the details panel doesn't cover
+  // (on desktop the panel overlays the left side; on phones it is a bottom sheet).
+  function focusRangeBeside(a, b) {
+    const sr = stage.getBoundingClientRect();
+    const inset = innerWidth > 760 ? clamp(Math.min(440, innerWidth) - sr.left, 0, W - 200) : 0;
+    const vis = W - inset, span = Math.max(8, b - a);
+    const ppy = clamp((vis - 120) / span, fitPpy(), maxPpy());
+    const k = inset + vis / 2 - W / 2; // pixels from the stage centre to the visible centre
+    animateTo((a + b) / 2 + k / ppy, ppy);
+  }
+  function focusPerson(p) {
+    if (p.birth && p.end != null) focusRangeBeside(p.start, p.end);
+    else if (p.birth) focusRangeBeside(p.start, p.start + OPEN_LIFE);
+    else focusRangeBeside(p.end - 15, p.end + 15); // only the death is known
+  }
   function focusYear(y, minPpy = 3) {
     flashYear = y;
     animateTo(y, Math.max(view.ppy, minPpy));
@@ -1182,8 +1197,11 @@
     if (drag && !drag.moved && e.type === 'pointerup') {
       const h = drag.hit;
       if (h?.dataset.ev) openEvent(h.dataset.ev);
-      else if (h?.dataset.person) openPerson(h.dataset.person);
-      else if (h?.dataset.span) { const s = SPANS.find(x => x.id === h.dataset.span); if (s) openEvent(s.start.id); }
+      else if (h?.dataset.person) { openPerson(h.dataset.person); const p = PERSON_BY_ID.get(h.dataset.person); if (p) focusPerson(p); }
+      else if (h?.dataset.span) {
+        const s = SPANS.find(x => x.id === h.dataset.span);
+        if (s) { openEvent(s.start.id); focusRangeBeside(s.start.year, s.end ? s.end.year : s.start.year + 20); }
+      }
       else if (h?.dataset.era) { const er = ERAS.find(x => x.id === h.dataset.era); focusRange(er.from, er.to); setEraChip(er.id); }
     }
     if (pointers.size === 0) { drag = null; stage.classList.remove('dragging'); }
