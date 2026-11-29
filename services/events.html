@@ -202,6 +202,10 @@
   .grid { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
   .grid .band { position: absolute; top: 0; bottom: 0; }
   .grid .gl { position: absolute; top: 30px; bottom: 0; width: 1px; background: var(--line); opacity: .65; }
+  .grid .sab { position: absolute; top: 30px; bottom: 0; background: var(--gold); opacity: .08; pointer-events: none; }
+  .grid .sab.yovel { opacity: .22; }
+  .grid .sab-lab { position: absolute; top: 34px; transform: translateX(-50%); font-size: 10.5px; font-weight: 600; color: var(--gold); white-space: nowrap; pointer-events: none; direction: rtl; unicode-bidi: isolate; }
+  .d-cycle { display: flex; align-items: center; gap: 7px; margin: -2px 0 12px; font-size: 12.5px; color: var(--gold); }
   .grid .flash { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--gold); box-shadow: 0 0 0 4px rgba(184,137,43,.18); animation: flash 2.2s ease forwards; }
   @keyframes flash { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
 
@@ -669,6 +673,24 @@
     { id: 'judges',   name: 'תקופת השופטים',   from: 2516, to: 2882, color: '#7b8c9c' },
     { id: 'kings',    name: 'ימי המלוכה',      from: 2882, to: 2928, color: '#a2689e' },
   ];
+  // ---------------- Shmita / Yovel cycles (ערכין יב ע"ב–יג ע"א) ----------------
+  // Counting began 14 years after entering the land (7 of conquest + 7 of division),
+  // so 2503 is year 1. Per the Rabbanan the 50th year is the yovel and the next cycle
+  // starts after it. Shown up to the yovel 14 years after the churban (יחזקאל מ א, 3352);
+  // the count after that (Bayit Sheni, today) is disputed (Rashi / Rambam) and left out.
+  const CYCLES = { from: 2503, to: 3352 };
+  function cycleOf(y) {
+    if (y < CYCLES.from || y > CYCLES.to) return null;
+    const d = y - CYCLES.from, yovel = Math.floor(d / 50) + 1, inYovel = d % 50 + 1;
+    if (inYovel === 50) return { kind: 'yovel', yovel, inYovel, short: `יובל ${yovel}`, long: `שנת היובל ה-${yovel}` };
+    const shmita = Math.floor((inYovel - 1) / 7) + 1, inShmita = (inYovel - 1) % 7 + 1;
+    const kind = inShmita === 7 ? 'shmita' : (inShmita === 1 && shmita > 1 ? 'motzaei' : 'plain');
+    const tag = kind === 'shmita' ? 'שנת שמיטה' : kind === 'motzaei' ? 'מוצאי שביעית' : (inYovel === 1 && yovel > 1 ? 'מוצאי יובל' : '');
+    return { kind, yovel, inYovel, shmita, inShmita,
+      short: tag || `שנה ${inShmita} לשמיטה`,
+      long: `שנה ${inYovel} ליובל ה-${yovel} · שנה ${inShmita} במחזור השמיטה` + (tag ? ` · ${tag}` : '') };
+  }
+
   const TYPE = {
     event: { label: 'אירוע', icon: 'fa-star',        c: 'var(--event)', s: 'var(--event-soft)' },
     birth: { label: 'לידה',  icon: 'fa-seedling',    c: 'var(--birth)', s: 'var(--birth-soft)' },
@@ -819,6 +841,17 @@
     if (minor) {
       for (let y = Math.ceil(Math.max(DMIN, yR) / minor) * minor; y <= Math.min(DMAX, yL); y += minor) {
         if (y % step) ax += `<div class="tick minor" style="left:${X(y)}px"></div>`;
+      }
+    }
+    // shmita / yovel: yovel years whenever a year is wide enough to see, shmita years once zoomed in
+    if (view.ppy >= 0.35 && yR <= CYCLES.to && yL >= CYCLES.from) {
+      const showShmita = view.ppy >= 1.5, showLab = view.ppy >= 0.9;
+      for (let y = Math.max(CYCLES.from, Math.floor(yR) - 1); y <= Math.min(CYCLES.to, Math.ceil(yL) + 1); y++) {
+        const c = cycleOf(y);
+        if (c.kind !== 'yovel' && !(showShmita && c.kind === 'shmita')) continue;
+        const w = Math.max(1.5, view.ppy);
+        g += `<div class="sab ${c.kind}" style="left:${X(y) - w / 2}px;width:${w}px"></div>`;
+        if (c.kind === 'yovel' && showLab) g += `<div class="sab-lab" style="left:${X(y)}px">${c.short}</div>`;
       }
     }
     if (flashYear != null) g += `<div class="flash" style="left:${X(flashYear) - 1}px"></div>`;
@@ -1006,7 +1039,8 @@
     cross.style.left = X(yr) + 'px';
     crossLabel.style.left = X(yr) + 'px';
     crossLabel.style.top = (axis.offsetTop + 17) + 'px';
-    crossLabel.textContent = `${yr}${yr ? ' · ' + heYear(yr) : ''}`;
+    const cyc = cycleOf(yr);
+    crossLabel.textContent = `${yr}${yr ? ' · ' + heYear(yr) : ''}${cyc && cyc.kind !== 'plain' ? ' · ' + cyc.short : ''}`;
   });
   function endPointer(e) {
     if (!pointers.has(e.pointerId)) return;
@@ -1278,13 +1312,15 @@
     const e = BY_ID.get(id); if (!e) return;
     current = { kind: 'ev', id }; selected = id;
     const t = TYPE[e.type];
-    $('#dPills').innerHTML = pillHTML(t) + eraPill(e.year);
+    const cyc = cycleOf(e.year);
+    $('#dPills').innerHTML = pillHTML(t) + eraPill(e.year) + (cyc && cyc.kind !== 'plain' ? `<span class="pill" style="--c:var(--gold);--s:color-mix(in srgb, var(--gold) 16%, var(--surface))"><i class="fas fa-wheat-awn"></i>${cyc.short}</span>` : '');
     const idx = EVENTS.indexOf(e);
     const prevE = EVENTS[idx - 1], nextE = EVENTS[idx + 1];
     const nearby = EVENTS.slice(Math.max(0, idx - 4), idx + 5);
     const people = alive(e.year).filter(p => p !== e.person || e.type !== 'death');
     let h = `<div class="d-title">${esc(e.text)}</div>
       <div class="d-year"><b>שנת ${e.year}</b><span>${heYear(e.year)}</span><span>· לבריאת העולם</span></div>
+      ${cyc ? `<div class="d-cycle"><i class="fas fa-wheat-awn"></i>${cyc.long}</div>` : ''}
       <div class="d-stats">
         <div class="d-stat"><div class="k">מהאירוע הקודם</div><div class="v">${prevE ? e.year - prevE.year : '—'}<small>${prevE ? 'שנים' : ''}</small></div></div>
         <div class="d-stat"><div class="k">עד האירוע הבא</div><div class="v">${nextE ? nextE.year - e.year : '—'}<small>${nextE ? 'שנים' : ''}</small></div></div>
