@@ -557,6 +557,7 @@
               <input class="input" id="q" type="search" placeholder="אירוע, דמות או מקור…" autocomplete="off" />
               <span class="kbd hide-sm">/</span>
             </div>
+            <div class="hint" id="qHint"></div>
           </div>
           <div class="field">
             <span class="lbl">סוג</span>
@@ -1137,7 +1138,7 @@
     }
     $('#rangeHint').textContent = hint.join(' · ');
     const era = F.era ? ERAS.find(e => e.id === F.era) : null;
-    const q = F.q.trim();
+    const q = query();
     return EVENTS.filter(e => {
       if (e.year < lo || e.year > hi) return false;
       if (era && eraOf(e.year) !== era) return false;
@@ -1147,8 +1148,23 @@
     });
   }
 
-  function hl(text) {
+  // Typed with the keyboard still on English (e.g. "hux;" -> "יוסף"): map by the Hebrew (SI-1452) layout.
+  const HE_KEYS = { q: '/', w: "'", e: 'ק', r: 'ר', t: 'א', y: 'ט', u: 'ו', i: 'ן', o: 'ם', p: 'פ',
+    a: 'ש', s: 'ד', d: 'ג', f: 'כ', g: 'ע', h: 'י', j: 'ח', k: 'ל', l: 'ך', ';': 'ף', "'": ',',
+    z: 'ז', x: 'ס', c: 'ב', v: 'ה', b: 'נ', n: 'מ', m: 'צ', ',': 'ת', '.': 'ץ', '/': '.' };
+  function query() {
     const q = F.q.trim();
+    if (!/[a-z]/i.test(q) || /[֐-׿]/.test(q)) return q;
+    return [...q.toLowerCase()].map(c => HE_KEYS[c] ?? c).join('');
+  }
+  function matchPeople() {
+    const q = query();
+    if (!q || /^\d+$/.test(q) || F.type !== 'all') return [];
+    return PEOPLE.filter(p => p.name.includes(q));
+  }
+
+  function hl(text) {
+    const q = query();
     if (!q) return esc(text);
     const i = text.indexOf(q);
     if (i < 0) return esc(text);
@@ -1158,14 +1174,37 @@
   function renderList() {
     listResults = computeFilter();
     const n = listResults.length;
+    const q = query();
+    $('#qHint').textContent = q && q !== F.q.trim() ? `מחפש: ${q}` : '';
+    const ppl = matchPeople();
+    const pplTxt = ppl.length ? ` · <b class="num">${ppl.length}</b> ${ppl.length === 1 ? 'דמות' : 'דמויות'}` : '';
     $('#listCount').innerHTML = n
-      ? `<b class="num">${n}</b> ${n === 1 ? 'אירוע' : 'אירועים'} · שנים <span class="num">${listResults[0].year}–${listResults[n - 1].year}</span>`
-      : '<b>0</b> תוצאות';
+      ? `<b class="num">${n}</b> ${n === 1 ? 'אירוע' : 'אירועים'} · שנים <span class="num">${listResults[0].year}–${listResults[n - 1].year}</span>${pplTxt}`
+      : (ppl.length ? pplTxt.slice(3) : '<b>0</b> תוצאות');
+    let html = '';
+    if (ppl.length) {
+      const t = TYPE.person;
+      html += `<div class="era-group"><div class="era-head"><span class="sw" style="background:var(--life)"></span><h3>דמויות</h3><span class="meta">${ppl.length} ${ppl.length === 1 ? 'דמות' : 'דמויות'} · לחצו לאירועים בימי חייו</span></div><div class="rows">`;
+      for (const p of ppl) {
+        const s = lifespan(p);
+        const meta = [];
+        if (s != null) meta.push(`<span class="tag"><i class="fas fa-hourglass-half"></i>חי ${s} שנה</span>`);
+        const end = p.end ?? p.start;
+        const cnt = p.birth ? EVENTS.filter(e => e.year >= p.start && e.year <= end && e.person !== p).length : 0;
+        if (cnt) meta.push(`<span class="tag"><i class="fas fa-list"></i>${cnt} אירועים בימי חייו</span>`);
+        html += `<button class="row${selected === 'p:' + p.id ? ' sel' : ''}" data-person="${p.id}">
+          <div class="row-year"><b>${p.start}</b><span>${p.end != null ? 'עד ' + p.end : heYear(p.start)}</span></div>
+          <div class="row-dot" style="--c:${t.c};--s:${t.s}"><i class="fas ${t.icon}"></i></div>
+          <div><div class="row-text">${hl(p.name)}</div>${meta.length ? `<div class="row-meta">${meta.join('')}</div>` : ''}</div>
+        </button>`;
+      }
+      html += '</div></div>';
+    }
     if (!n) {
-      $('#listBody').innerHTML = `<div class="empty"><i class="fas fa-magnifying-glass"></i>לא נמצאו אירועים התואמים את החיפוש<br><button class="btn" style="margin-top:14px" onclick="resetFilters()">איפוס מסננים</button></div>`;
+      $('#listBody').innerHTML = html || `<div class="empty"><i class="fas fa-magnifying-glass"></i>לא נמצאו אירועים התואמים את החיפוש<br><button class="btn" style="margin-top:14px" onclick="resetFilters()">איפוס מסננים</button></div>`;
       return;
     }
-    let html = '', curEra = null, prev = null;
+    let curEra = null, prev = null;
     for (const e of listResults) {
       const era = eraOf(e.year);
       if (era !== curEra) {
@@ -1195,7 +1234,10 @@
   }
   const selectedRow = e => selected === e.id;
 
-  $('#listBody').addEventListener('click', e => { const r = e.target.closest('[data-ev]'); if (r) openEvent(r.dataset.ev); });
+  $('#listBody').addEventListener('click', e => {
+    const r = e.target.closest('[data-ev],[data-person]'); if (!r) return;
+    if (r.dataset.person) openPerson(r.dataset.person); else openEvent(r.dataset.ev);
+  });
   let qT;
   $('#q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { F.q = e.target.value; renderList(); }, 120); });
   $('#typeFilter').addEventListener('click', e => {
@@ -1295,7 +1337,7 @@
     $('#dBody').scrollTop = 0;
     render(); if ($('#view-list').classList.contains('active')) markListSel();
   }
-  function markListSel() { document.querySelectorAll('#listBody .row').forEach(r => r.classList.toggle('sel', r.dataset.ev === selected)); }
+  function markListSel() { document.querySelectorAll('#listBody .row').forEach(r => r.classList.toggle('sel', r.dataset.person ? 'p:' + r.dataset.person === selected : r.dataset.ev === selected)); }
   function closeDrawer() {
     drawer.classList.remove('show'); scrim.classList.remove('show'); drawer.setAttribute('aria-hidden', 'true');
     selected = null; current = null; render(); markListSel();
