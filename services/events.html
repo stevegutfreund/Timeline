@@ -285,6 +285,10 @@
   .life-label.out:hover { color: var(--life-ink); }
   .life-label small { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
   .life-label.out { color: var(--ink-2); }
+  .life.span { background: color-mix(in srgb, var(--gold) 16%, var(--surface)); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
+  .life.span::before, .life.span::after { background: var(--gold); }
+  .life.span:hover { background: color-mix(in srgb, var(--gold) 28%, var(--surface)); }
+  .life-label.span { color: color-mix(in srgb, var(--gold) 70%, var(--ink)); font-weight: 600; }
 
   .crosshair { position: absolute; top: 30px; bottom: 0; width: 1px; background: var(--accent); opacity: .55; z-index: 3; pointer-events: none; display: none; }
   .cross-label {
@@ -680,7 +684,9 @@
     { id: 'midbar',   name: 'דור המדבר',       from: 2448, to: 2488, color: '#b79a5d' },
     { id: 'joshua',   name: 'כיבוש והתנחלות',  from: 2488, to: 2516, color: '#5aa27c' },
     { id: 'judges',   name: 'תקופת השופטים',   from: 2516, to: 2882, color: '#7b8c9c' },
-    { id: 'kings',    name: 'ימי המלוכה',      from: 2882, to: 2928, color: '#a2689e' },
+    { id: 'kings',    name: 'ימי המלוכה',      from: 2882, to: 3338, color: '#a2689e' },
+    { id: 'bavel',    name: 'גלות בבל',        from: 3338, to: 3408, color: '#8a7a55' },
+    { id: 'bayit2',   name: 'ימי בית שני',     from: 3408, to: 3828, color: '#4f8f9c' },
   ];
   // ---------------- Shmita / Yovel cycles (ערכין יב ע"ב–יג ע"א) ----------------
   // Counting began 14 years after entering the land (7 of conquest + 7 of division),
@@ -742,7 +748,8 @@
   }
 
   // ---------------- Data ----------------
-  let EVENTS = [], BY_ID = new Map(), PEOPLE = [], PERSON_BY_ID = new Map(), POINTS = [];
+  let EVENTS = [], BY_ID = new Map(), PEOPLE = [], PERSON_BY_ID = new Map(), POINTS = [], SPANS = [];
+  const spansAt = y => SPANS.filter(s => s.start.year <= y && (s.end ? y <= s.end.year : true));
   let DMIN = 0, DMAX = 2928;
 
   async function loadData() {
@@ -753,7 +760,8 @@
     EVENTS = raw.map(e => {
       const text = decode(e.text);
       const type = e.eventType || (/^לידת\s/.test(text) ? 'birth' : /^(פטירת|מות)\s/.test(text) ? 'death' : 'event');
-      return { id: e.uuid, year: +e.year, text, refs: (e.references || []).map(decode).filter(Boolean), type, member: e.memberUuid || null };
+      return { id: e.uuid, year: +e.year, text, refs: (e.references || []).map(decode).filter(Boolean), type, member: e.memberUuid || null,
+        span: e.spanId ? { id: e.spanId, role: e.spanRole, name: e.spanName ? decode(e.spanName) : '' } : null };
     }).sort((a, b) => a.year - b.year || (a.type === 'birth' ? -1 : 0) - (b.type === 'birth' ? -1 : 0));
     BY_ID = new Map(EVENTS.map(e => [e.id, e]));
 
@@ -775,6 +783,18 @@
     PERSON_BY_ID = new Map(PEOPLE.map(p => [p.id, p]));
     for (const e of EVENTS) if (e.person) e.person = PERSON_BY_ID.get(e.person.id);
     POINTS = EVENTS.filter(e => !e.member);
+
+    // Periods (e.g. the Temples): a start event and an end event sharing a spanId.
+    // Drawn as bars like lifespans, but they are not people. Their events stay as cards.
+    const sp = new Map();
+    for (const e of EVENTS) {
+      if (!e.span) continue;
+      const s = sp.get(e.span.id) || { id: e.span.id, name: '', start: null, end: null };
+      if (e.span.role === 'start') { s.start = e; if (e.span.name) s.name = e.span.name; }
+      else if (e.span.role === 'end') s.end = e;
+      sp.set(e.span.id, s);
+    }
+    SPANS = [...sp.values()].filter(s => s.start).sort((a, b) => a.start.year - b.start.year);
 
     const ys = EVENTS.map(e => e.year);
     DMIN = Math.min(0, ...ys);
@@ -917,10 +937,31 @@
   }
 
   function renderLives() {
-    const ROW = 28, TOP = 38;
+    const ROW = 28;
+    let TOP = 38;
     const font = '500 12px Heebo';
-    const rows = [];
     let html = '';
+    // periods first, in their own rows above the people
+    const spanRows = [];
+    for (const s of SPANS) {
+      const xr = X(s.start.year), xl = s.end ? X(s.end.year) : xr - 60;
+      const len = s.end ? s.end.year - s.start.year : null;
+      const lw = textW(s.name, font) + (len != null ? textW(String(len), '400 11px Heebo') + 8 : 0) + 16;
+      const inside = xr - xl >= lw + 8;
+      const left = inside ? xl : xl - 6 - lw; // label goes beside the bar when it doesn't fit
+      let row = spanRows.findIndex(r => xr + 4 < r);
+      if (row < 0) { row = spanRows.length; spanRows.push(0); }
+      spanRows[row] = left;
+      if (xr < -20 || left > W + 20) continue;
+      const top = TOP + row * ROW;
+      const bl = Math.max(-12, xl), br = Math.min(W + 12, xr), bw = Math.max(6, br - bl);
+      html += `<div class="life span${s.end ? '' : ' open'}" data-span="${s.id}" style="left:${bl}px;width:${bw}px;top:${top}px"></div>`;
+      const lx = inside ? clamp(Math.min(xr, W) - lw - 4, xl + 4, xr - lw - 4) : left;
+      html += `<div class="life-label span${inside ? '' : ' out'}" data-span="${s.id}" style="left:${lx}px;width:${lw}px;top:${top}px;justify-content:flex-start;padding-right:${inside ? 6 : 0}px">${esc(s.name)}${len != null ? `<small>${len}</small>` : ''}</div>`;
+    }
+    TOP += spanRows.length * ROW;
+
+    const rows = [];
     for (const p of PEOPLE) {
       const xr = X(p.start);
       const open = p.end == null;
@@ -1007,7 +1048,7 @@
     cancelAnimationFrame(anim);
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const hit = e.target.closest('[data-ev],[data-person],[data-era]');
+    const hit = e.target.closest('[data-ev],[data-person],[data-era],[data-span]');
     if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, moved: false, hit };
     else { drag = null; pinchStart(); }
     hideTip();
@@ -1063,6 +1104,7 @@
       const h = drag.hit;
       if (h?.dataset.ev) openEvent(h.dataset.ev);
       else if (h?.dataset.person) openPerson(h.dataset.person);
+      else if (h?.dataset.span) { const s = SPANS.find(x => x.id === h.dataset.span); if (s) openEvent(s.start.id); }
       else if (h?.dataset.era) { const er = ERAS.find(x => x.id === h.dataset.era); focusRange(er.from, er.to); setEraChip(er.id); }
     }
     if (pointers.size === 0) { drag = null; stage.classList.remove('dragging'); }
@@ -1087,7 +1129,7 @@
   // tooltip
   stage.addEventListener('pointerover', e => {
     if (drag?.moved || pointers.size) return;
-    const t = e.target.closest('[data-ev],[data-person],[data-era]');
+    const t = e.target.closest('[data-ev],[data-person],[data-era],[data-span]');
     if (!t) return hideTip();
     if (t.dataset.era) {
       const er = ERAS.find(x => x.id === t.dataset.era);
@@ -1097,6 +1139,9 @@
         <div>${er.from}–${er.to} <span class="tm">· ${heYear(er.from) || '0'} – ${heYear(er.to)}</span></div>
         <div>משך: <b>${yearsTxt(er.to - er.from)}</b></div>
         <div class="tm">${nEv} אירועים${nBorn ? ` · ${nBorn} לידות` : ''} · לחיצה להתמקדות</div>`;
+    } else if (t.dataset.span) {
+      const s = SPANS.find(x => x.id === t.dataset.span);
+      tip.innerHTML = `<b>${esc(s.name)}</b><div class="tm">${s.start.year}${s.end ? '–' + s.end.year : ''}${s.end ? ` · עמד ${s.end.year - s.start.year} שנה` : ''}</div><div class="tm">${esc(s.start.text)}${s.end ? ' ← ' + esc(s.end.text) : ''}</div>`;
     } else if (t.dataset.ev) {
       const ev = BY_ID.get(t.dataset.ev);
       tip.innerHTML = `<div class="tm">שנת ${ev.year}${ev.year ? ' · ' + heYear(ev.year) : ''} · ${esc(eraOf(ev.year).name)}</div><b>${esc(ev.text)}</b>${ev.refs[0] ? `<div class="tm">${esc(ev.refs[0].slice(0, 80))}</div>` : ''}`;
@@ -1115,7 +1160,7 @@
     tip.style.left = clamp(x, 8, innerWidth - tw - 8) + 'px';
     tip.style.top = y + 'px';
   });
-  stage.addEventListener('pointerout', e => { if (!e.relatedTarget || !stage.contains(e.relatedTarget) || !e.relatedTarget.closest('[data-ev],[data-person],[data-era]')) hideTip(); });
+  stage.addEventListener('pointerout', e => { if (!e.relatedTarget || !stage.contains(e.relatedTarget) || !e.relatedTarget.closest('[data-ev],[data-person],[data-era],[data-span]')) hideTip(); });
   function hideTip() { tip.style.display = 'none'; }
 
   // minimap drag
@@ -1341,6 +1386,9 @@
     let h = `<div class="d-title">${esc(e.text)}</div>
       <div class="d-year"><b>שנת ${e.year}</b><span>${heYear(e.year)}</span><span>· לבריאת העולם</span></div>
       ${cyc ? `<div class="d-cycle"><i class="fas fa-wheat-awn"></i>${cyc.long}</div>` : ''}
+      ${spansAt(e.year).map(s => `<div class="d-cycle"><i class="fas fa-landmark"></i>${esc(s.name)} · ${e === s.start || e === s.end
+        ? (e === s.start ? 'תחילת התקופה' : 'סוף התקופה') + (s.end ? ` · ${s.end.year - s.start.year} שנה` : '')
+        : `שנה ${Math.min(e.year - s.start.year + 1, s.end ? s.end.year - s.start.year : Infinity)}${s.end ? ` מתוך ${s.end.year - s.start.year}` : ''}`}</div>`).join('')}
       <div class="d-stats">
         <div class="d-stat"><div class="k">מהאירוע הקודם</div><div class="v">${prevE ? e.year - prevE.year : '—'}<small>${prevE ? 'שנים' : ''}</small></div></div>
         <div class="d-stat"><div class="k">עד האירוע הבא</div><div class="v">${nextE ? nextE.year - e.year : '—'}<small>${nextE ? 'שנים' : ''}</small></div></div>
