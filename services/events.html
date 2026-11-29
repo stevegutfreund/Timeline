@@ -816,7 +816,9 @@
     view.ppy = clamp(view.ppy, fitPpy() * 0.85, maxPpy());
     const half = (W / 2) / view.ppy;
     const lo = DMIN + Math.min(half, (DMAX - DMIN) / 2) - 40 / view.ppy;
-    const hi = DMAX - Math.min(half, (DMAX - DMIN) / 2) + 40 / view.ppy;
+    // event cards extend up to ~230px to the left (later) of their year, so leave room
+    // to pan the latest cards fully into view
+    const hi = DMAX - Math.min(half, (DMAX - DMIN) / 2) + 260 / view.ppy;
     view.c = lo > hi ? (DMIN + DMAX) / 2 : clamp(view.c, lo, hi);
   }
 
