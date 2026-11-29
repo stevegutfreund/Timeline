@@ -182,6 +182,8 @@
   .cyc-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
   .cyc-toggle input { margin: 0; accent-color: var(--gold); cursor: pointer; }
   .cyc-toggle i { color: var(--gold); font-size: 12px; }
+  .bd-toggle input { accent-color: var(--birth); }
+  .bd-toggle i { color: var(--birth); }
   .cyc-toggle:has(input:not(:checked)) i { color: var(--muted); }
   .tool-group .divider { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
   .year-jump { position: relative; }
@@ -285,6 +287,10 @@
   .life-label.out:hover { color: var(--life-ink); }
   .life-label small { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
   .life-label.out { color: var(--ink-2); }
+  /* only the death is known: just a death marker, no bar */
+  .life.donly { width: 8px !important; background: transparent; border-color: transparent; }
+  .life.donly::before { display: none; }
+  .life.donly::after { left: 2px; width: 4px; }
   .life.span { background: color-mix(in srgb, var(--gold) 16%, var(--surface)); border-color: color-mix(in srgb, var(--gold) 45%, transparent); }
   .life.span::before, .life.span::after { background: var(--gold); }
   .life.span:hover { background: color-mix(in srgb, var(--gold) 28%, var(--surface)); }
@@ -495,8 +501,12 @@
     .btn-add { width: 36px; padding: 0; }
     .tl-toolbar { flex-wrap: wrap; padding: 10px 14px 8px; gap: 8px; }
     .eras-nav { order: 2; flex-basis: 100%; }
-    .tool-group { width: 100%; justify-content: space-between; }
-    .year-jump input { width: 100px; }
+    .tool-group { width: 100%; justify-content: space-between; min-width: 0; }
+    .tool-group .divider { margin: 0 2px; }
+    .cyc-toggle { padding: 0 8px; gap: 5px; }
+    .cyc-toggle span { display: none; } /* icon + checkbox only; the title says what it is */
+    .year-jump { min-width: 0; flex: 1 1 auto; }
+    .year-jump input { width: 100%; min-width: 50px; }
     .tl-card { margin: 0 10px 10px; }
     .lane-events { flex-basis: 40%; }
     .tl-hint { display: none; }
@@ -543,6 +553,9 @@
         <div class="tool-group">
           <label class="cyc-toggle" title="הצג שנות שמיטה ויובל (2503–3352)">
             <input type="checkbox" id="cycToggle" checked /><i class="fas fa-wheat-awn"></i><span>שמיטה ויובל</span>
+          </label>
+          <label class="cyc-toggle bd-toggle" title="הצג גם לידות ופטירות ככרטיסים בחלק העליון">
+            <input type="checkbox" id="bdToggle" /><i class="fas fa-seedling"></i><span>לידות ופטירות</span>
           </label>
           <span class="divider"></span>
           <div class="year-jump">
@@ -737,6 +750,13 @@
   const CYCLES = { from: 2503, to: 3352 };
   let SHOW_CYCLES = true; // toolbar checkbox; remembered per browser
   try { SHOW_CYCLES = localStorage.getItem('timeline.showCycles') !== '0'; } catch (_) {}
+  // Births and deaths live in the bottom half (people). The toolbar checkbox also shows them as cards on top.
+  let SHOW_BD = false;
+  try { SHOW_BD = localStorage.getItem('timeline.showBirthDeath') === '1'; } catch (_) {}
+  function computePoints() {
+    POINTS = SHOW_BD ? EVENTS.slice() : EVENTS.filter(e => !(e.person && (e.type === 'birth' || e.type === 'death')));
+  }
+
   function cycleOf(y) {
     if (!SHOW_CYCLES || y < CYCLES.from || y > CYCLES.to) return null;
     const d = y - CYCLES.from, yovel = Math.floor(d / 50) + 1, inYovel = d % 50 + 1;
@@ -802,18 +822,26 @@
       const text = decode(e.text);
       const type = e.eventType || (/^לידת\s/.test(text) ? 'birth' : /^(פטירת|מות)\s/.test(text) ? 'death' : 'event');
       return { id: e.uuid, year: +e.year, text, refs: (e.references || []).map(decode).filter(Boolean), type, member: e.memberUuid || null,
+        personName: e.personName ? decode(e.personName) : '',
         span: e.spanId ? { id: e.spanId, role: e.spanRole, name: e.spanName ? decode(e.spanName) : '' } : null };
     }).sort((a, b) => a.year - b.year || (a.type === 'birth' ? -1 : 0) - (b.type === 'birth' ? -1 : 0));
     BY_ID = new Map(EVENTS.map(e => [e.id, e]));
 
+    // People: every birth and death belongs to a person (shown as a bar in the bottom half).
+    // Linked by memberUuid (FamTree) when there is one; otherwise by the name in the text
+    // ("פטירת שמשון" -> שמשון), joining a linked person of that name if there is one.
+    // Birth unknown -> only a death marker; nothing else (e.g. start of judging) stands in for it.
+    const nameOf = e => e.personName || e.text.replace(/^(לידת|פטירת|מות)\s+/, '');
+    const linkedByName = new Map();
+    for (const e of EVENTS) if (e.member && (e.type === 'birth' || e.type === 'death')) linkedByName.set(nameOf(e), e.member);
     const map = new Map();
     for (const e of EVENTS) {
-      if (!e.member) continue;
-      const p = map.get(e.member) || { id: e.member, name: '', birth: null, death: null };
-      if (e.type === 'birth') p.birth = e;
-      else if (e.type === 'death') p.death = e;
-      if (!p.name || e.type === 'birth') p.name = e.text.replace(/^(לידת|פטירת|מות)\s+/, '');
-      map.set(e.member, p);
+      if (e.type !== 'birth' && e.type !== 'death') continue;
+      const key = e.member || linkedByName.get(nameOf(e)) || 'name:' + nameOf(e);
+      const p = map.get(key) || { id: key, name: '', birth: null, death: null };
+      if (e.type === 'birth') p.birth = e; else p.death = e;
+      if (!p.name || e.type === 'birth') p.name = nameOf(e);
+      map.set(key, p);
       e.person = p;
     }
     PEOPLE = [...map.values()].map(p => ({
@@ -822,8 +850,8 @@
       end: p.death ? p.death.year : null,
     })).sort((a, b) => a.start - b.start || (b.end ?? 1e9) - (a.end ?? 1e9));
     PERSON_BY_ID = new Map(PEOPLE.map(p => [p.id, p]));
-    for (const e of EVENTS) if (e.person) e.person = PERSON_BY_ID.get(e.person.id);
-    POINTS = EVENTS.filter(e => !e.member);
+    for (const e of EVENTS) if (e.person) e.person = PERSON_BY_ID.get(e.person.id) || null;
+    computePoints();
 
     // Periods (e.g. the Temples): a start event and an end event sharing a spanId.
     // Drawn as bars like lifespans, but they are not people. Their events stay as cards.
@@ -1018,7 +1046,9 @@
       const bw = Math.max(6, xr - xl);
       const span = lifespan(p);
       const label = p.name;
-      const sub = span != null ? `${span}` : (open ? 'נ׳ ' + p.start : '');
+      const deathOnly = !p.birth;
+      const sub = span != null ? `${span}` : deathOnly ? 'נפ׳ ' + p.end : (open ? 'נ׳ ' + p.start : '');
+      const kind = deathOnly ? ' donly' : '';
       const lw = textW(label, font) + (sub ? textW(sub, '400 11px Heebo') + 8 : 0) + 16;
       const inside = bw >= lw;
       const left = inside ? xr - bw : xr - bw - 6 - lw + 8;
@@ -1030,7 +1060,7 @@
       const tt = p.birth ? `שנים ${p.start}–${p.end ?? '?'}` : '';
       // clip to the viewport (+ a little) so the lane never gets horizontal overflow
       const bl = Math.max(-12, xr - bw), br = Math.min(W + 12, xr);
-      html += `<div class="life${open ? ' open' : ''}${selected === 'p:' + p.id ? ' sel' : ''}" data-person="${p.id}" style="left:${bl}px;width:${Math.max(6, br - bl)}px;top:${top}px"></div>`;
+      html += `<div class="life${open ? ' open' : ''}${kind}${selected === 'p:' + p.id ? ' sel' : ''}" data-person="${p.id}" style="left:${bl}px;width:${Math.max(6, br - bl)}px;top:${top}px"></div>`;
       // inside: hug the birth (right) end, sliding along so it stays on screen
       const lx = inside ? clamp(Math.min(xr, W) - lw - 4, xr - bw + 4, xr - lw - 4) : left;
       html += `<div class="life-label${inside ? '' : ' out'}" data-person="${p.id}" style="left:${lx}px;width:${lw}px;top:${top}px;justify-content:flex-start;padding-right:${inside ? 6 : 0}px">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
@@ -1197,7 +1227,10 @@
     } else {
       const p = PERSON_BY_ID.get(t.dataset.person);
       const s = lifespan(p);
-      tip.innerHTML = `<b>${esc(p.name)}</b><div class="tm">${p.birth ? 'נולד ' + p.birth.year : ''}${p.death ? ' · נפטר ' + p.death.year : ''}${s != null ? ` · חי ${s} שנה` : ''}</div>`;
+      tip.innerHTML = `<b>${esc(p.name)}</b><div class="tm">${[
+        p.birth ? 'נולד ' + p.birth.year : '',
+        p.death ? 'נפטר ' + p.death.year : '',
+        s != null ? `חי ${s} שנה` : ''].filter(Boolean).join(' · ')}</div>`;
     }
     tip.style.display = 'block';
   });
@@ -1233,6 +1266,12 @@
   $('#zoomIn').onclick = () => animateTo(view.c, clamp(view.ppy * 1.8, fitPpy(), maxPpy()), 300);
   $('#zoomOut').onclick = () => animateTo(view.c, clamp(view.ppy / 1.8, fitPpy() * .85, maxPpy()), 300);
   $('#zoomFit').onclick = () => { fitAll(); setEraChip('all'); };
+  $('#bdToggle').checked = SHOW_BD;
+  $('#bdToggle').onchange = e => {
+    SHOW_BD = e.target.checked;
+    try { localStorage.setItem('timeline.showBirthDeath', SHOW_BD ? '1' : '0'); } catch (_) {}
+    computePoints(); render();
+  };
   $('#cycToggle').checked = SHOW_CYCLES;
   $('#cycToggle').onchange = e => {
     SHOW_CYCLES = e.target.checked;
