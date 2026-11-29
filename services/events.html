@@ -459,6 +459,14 @@
   .modal-head p { color: var(--muted); font-size: 12.5px; }
   .modal-body { padding: 14px 22px 4px; display: flex; flex-direction: column; gap: 14px; }
   .modal-foot { padding: 16px 22px 20px; display: flex; gap: 8px; justify-content: flex-start; }
+  .calc-out { border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); padding: 14px 16px; font-size: 13px; color: var(--ink-2); line-height: 1.7; }
+  .calc-out .big { font-family: var(--serif); font-size: 30px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+  .calc-out .big small { font-size: 15px; font-weight: 500; color: var(--muted); margin-right: 6px; }
+  .calc-out .ends { margin: 2px 0 8px; }
+  .calc-out .ends b { color: var(--ink); font-weight: 600; }
+  .calc-out .tm { color: var(--muted); font-size: 12px; }
+  .grid .measure { position: absolute; top: 30px; bottom: 0; background: color-mix(in srgb, var(--accent) 9%, transparent); border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); pointer-events: none; }
+  .grid .measure-lab { position: absolute; top: 52px; transform: translateX(-50%); background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; direction: rtl; pointer-events: none; z-index: 2; }
   .preview { font-size: 12.5px; color: var(--muted); background: var(--surface-2); border: 1px dashed var(--line-strong); border-radius: 9px; padding: 9px 12px; min-height: 40px; }
   .preview b { color: var(--ink); font-weight: 600; }
   .req { color: var(--death); }
@@ -545,6 +553,8 @@
           <button class="icon-btn" id="zoomOut" title="התרחק (−)"><i class="fas fa-minus"></i></button>
           <button class="icon-btn" id="zoomIn" title="התקרב (+)"><i class="fas fa-plus"></i></button>
           <button class="icon-btn" id="zoomFit" title="הצג הכל (0)"><i class="fas fa-expand"></i></button>
+          <span class="divider"></span>
+          <button class="icon-btn" id="calcBtn" title="חישוב שנים בין אירועים (M)"><i class="fas fa-ruler-horizontal"></i></button>
         </div>
       </div>
       <div class="tl-card">
@@ -631,6 +641,7 @@
     <div class="drawer-body" id="dBody"></div>
     <div class="drawer-foot">
       <button class="btn btn-primary" id="dLocate"><i class="fas fa-location-crosshairs"></i> הצג בציר הזמן</button>
+      <button class="btn" id="dCalc" title="חישוב שנים מאירוע זה"><i class="fas fa-ruler-horizontal"></i> חישוב מכאן</button>
     </div>
   </aside>
 
@@ -663,6 +674,36 @@
       <div class="modal-foot">
         <button type="submit" class="btn btn-primary" id="fSave"><i class="fas fa-check"></i> שמירה</button>
         <button type="button" class="btn" data-close>ביטול</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Years calculator -->
+  <div class="modal-wrap" id="calcModal">
+    <form class="modal" id="calcForm" autocomplete="off">
+      <div class="modal-head">
+        <div>
+          <h2>חישוב שנים</h2>
+          <p>בחרו שני אירועים (הקלידו חלק מהשם) או הקלידו שנה</p>
+        </div>
+        <button type="button" class="icon-btn" data-close><i class="fas fa-xmark"></i></button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="cFrom">מ־</label>
+          <input class="input" id="cFrom" list="calcList" placeholder="למשל: יהושע מכניס, או 2488" />
+        </div>
+        <div class="field">
+          <label for="cTo">עד</label>
+          <input class="input" id="cTo" list="calcList" placeholder="למשל: חורבן בית המקדש הראשון" />
+        </div>
+        <datalist id="calcList"></datalist>
+        <div class="calc-out" id="cOut">בחרו שני אירועים כדי לראות כמה שנים עברו ביניהם.</div>
+      </div>
+      <div class="modal-foot">
+        <button type="submit" class="btn btn-primary" id="cShow"><i class="fas fa-location-crosshairs"></i> הצג בציר</button>
+        <button type="button" class="btn" id="cSwap" title="החלפה"><i class="fas fa-right-left"></i></button>
+        <button type="button" class="btn" id="cClear">ניקוי סימון</button>
       </div>
     </form>
   </div>
@@ -822,6 +863,7 @@
         minimap = $('#minimap'), cross = $('#cross'), crossLabel = $('#crossLabel'), tip = $('#tip');
   const view = { c: 1464, ppy: 0.4 };
   let W = 1000, selected = null, flashYear = null, anim = 0;
+  let MEASURE = null; // {a, b}: range marked by the years calculator
 
   const ctx = document.createElement('canvas').getContext('2d');
   function textW(t, font) { ctx.font = font; return ctx.measureText(t).width; }
@@ -885,6 +927,13 @@
         const w = Math.max(1.5, view.ppy);
         g += `<div class="sab ${c.kind}" style="left:${X(y) - w / 2}px;width:${w}px"></div>`;
         if (c.kind === 'yovel' && showLab) g += `<div class="sab-lab" style="left:${X(y)}px">${c.short}</div>`;
+      }
+    }
+    if (MEASURE) {
+      const l = X(Math.max(MEASURE.a, MEASURE.b)), r = X(Math.min(MEASURE.a, MEASURE.b));
+      if (r >= -4 && l <= W + 4) {
+        g += `<div class="measure" style="left:${l}px;width:${Math.max(2, r - l)}px"></div>`;
+        g += `<div class="measure-lab" style="left:${clamp((Math.max(0, l) + Math.min(W, r)) / 2, 60, W - 60)}px">${esc(yearsTxt(Math.abs(MEASURE.b - MEASURE.a)))}</div>`;
       }
     }
     if (flashYear != null) g += `<div class="flash" style="left:${X(flashYear) - 1}px"></div>`;
@@ -1522,6 +1571,65 @@
     }
   });
 
+  // ================= YEARS CALCULATOR =================
+  const calcModal = $('#calcModal');
+  const calcLabel = e => `${e.year} · ${e.text}`;
+  // An input is either a year ("2488"), an exact list label, or part of an event's text.
+  function calcResolve(v) {
+    v = (v || '').trim();
+    if (!v) return null;
+    if (/^\d{1,5}$/.test(v)) return { year: +v, ev: null };
+    const ev = EVENTS.find(e => calcLabel(e) === v) || EVENTS.find(e => e.text === v) || EVENTS.find(e => e.text.includes(v));
+    return ev ? { year: ev.year, ev } : undefined;
+  }
+  function calcUpdate() {
+    const A = calcResolve($('#cFrom').value), B = calcResolve($('#cTo').value);
+    const out = $('#cOut');
+    if (A === undefined || B === undefined) { out.innerHTML = 'לא נמצא אירוע כזה. נסו חלק אחר מהשם, או הקלידו שנה.'; return null; }
+    if (!A || !B) { out.innerHTML = 'בחרו שני אירועים כדי לראות כמה שנים עברו ביניהם.'; return null; }
+    const lo = Math.min(A.year, B.year), hi = Math.max(A.year, B.year), n = hi - lo;
+    const name = x => x.ev ? `${esc(x.ev.text)} (${x.year})` : `שנת ${x.year}`;
+    const [first, last] = A.year <= B.year ? [A, B] : [B, A];
+    const between = EVENTS.filter(e => e.year > lo && e.year < hi).length;
+    const eras = ERAS.filter(e => e.to > lo && e.from < hi || (e.from <= lo && lo < e.to)).map(e => e.name);
+    // shmita / yovel years strictly inside the range, within the counted period
+    let shm = 0, yov = 0;
+    for (let y = Math.max(lo + 1, CYCLES.from); y < Math.min(hi, CYCLES.to + 1); y++) {
+      const d = y - CYCLES.from, iy = d % 50 + 1;
+      if (iy === 50) yov++; else if (iy % 7 === 0) shm++;
+    }
+    out.innerHTML = `<div class="big">${n.toLocaleString('he-IL')}<small>${n === 1 ? 'שנה' : 'שנים'}</small></div>
+      <div class="ends">מ<b>${name(first)}</b> עד <b>${name(last)}</b></div>
+      <div class="tm">כולל שתי שנות הקצה: ${n + 1} שנים</div>
+      <div class="tm">${between ? `${between} אירועים באמצע` : 'אין אירועים באמצע'}${eras.length > 1 ? ` · עובר ב${eras.length} תקופות: ${esc(eras.join(' ← '))}` : ''}</div>
+      ${shm || yov ? `<div class="tm">באמצע: ${shm} שנות שמיטה${yov ? ` ו־${yov} שנות יובל` : ''}${hi > CYCLES.to + 1 || lo < CYCLES.from ? ' (נמנו רק בשנים 2503–3352)' : ''}</div>` : ''}`;
+    return { a: A.year, b: B.year };
+  }
+  function openCalc(fromEv) {
+    $('#calcList').innerHTML = EVENTS.map(e => `<option value="${esc(calcLabel(e))}"></option>`).join('');
+    if (fromEv) { $('#cFrom').value = calcLabel(fromEv); $('#cTo').value = ''; }
+    calcModal.classList.add('show');
+    calcUpdate();
+    setTimeout(() => $(fromEv ? '#cTo' : '#cFrom').focus(), 40);
+  }
+  function closeCalc() { calcModal.classList.remove('show'); }
+  $('#calcBtn').onclick = () => openCalc();
+  $('#dCalc').onclick = () => { if (current?.kind === 'ev') openCalc(BY_ID.get(current.id)); };
+  calcModal.addEventListener('click', e => { if (e.target === calcModal || e.target.closest('[data-close]')) closeCalc(); });
+  ['#cFrom', '#cTo'].forEach(s => $(s).addEventListener('input', calcUpdate));
+  $('#cSwap').onclick = () => { const f = $('#cFrom').value; $('#cFrom').value = $('#cTo').value; $('#cTo').value = f; calcUpdate(); };
+  $('#cClear').onclick = () => { MEASURE = null; $('#cFrom').value = $('#cTo').value = ''; calcUpdate(); render(); };
+  $('#calcForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const m = calcUpdate();
+    if (!m) return;
+    MEASURE = m;
+    closeCalc(); closeDrawer();
+    setView('timeline');
+    const lo = Math.min(m.a, m.b), hi = Math.max(m.a, m.b);
+    requestAnimationFrame(() => hi - lo < 6 ? focusYear((lo + hi) / 2, 6) : focusRange(lo, hi));
+  });
+
   // ================= VIEW SWITCHING / KEYS =================
   function setView(v) {
     document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
@@ -1533,8 +1641,9 @@
 
   document.addEventListener('keydown', e => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
-    if (e.key === 'Escape') { if (modal.classList.contains('show')) return closeModal(); if (drawer.classList.contains('show')) return closeDrawer(); }
-    if (typing || modal.classList.contains('show')) return;
+    if (e.key === 'Escape') { if (calcModal.classList.contains('show')) return closeCalc(); if (modal.classList.contains('show')) return closeModal(); if (drawer.classList.contains('show')) return closeDrawer(); }
+    if (typing || modal.classList.contains('show') || calcModal.classList.contains('show')) return;
+    if (e.key.toLowerCase() === 'm') { e.preventDefault(); return openCalc(); }
     if (e.ctrlKey && e.key === '1') { e.preventDefault(); return setView('timeline'); }
     if (e.ctrlKey && e.key === '2') { e.preventDefault(); return setView('list'); }
     if (e.key === '/') { e.preventDefault(); setView('list'); return $('#q').focus(); }
