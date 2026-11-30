@@ -1,4 +1,5 @@
 const eventService = require("../services/event.service");
+const phoneSync = require("../phone/auto");
 
 const FILE = "EVENT.CONTROLLER";
 
@@ -32,7 +33,8 @@ async function addEvent(req, res, next) {
 
   try {
     let event = await eventService.add(req.body);
-    eventService.dump();
+    await eventService.dump();
+    phoneSync.schedule();
     res.status(200).json(event);
   } catch (e) {
     next(e);

@@ -30,3 +30,8 @@ backups/
 
 # Deprecated, kept locally until removed
 *.depr
+
+# Phone copy (Apps Script): built from events.json, never commit
+phone/gas/
+phone/.clasp.json
+phone/state.json

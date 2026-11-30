@@ -11,6 +11,9 @@ module.exports = {
 async function init() {
   await eventService.load();
 
+  // Refresh the phone copy (Apps Script) in case data or the page changed while we were down.
+  require("../phone/auto").schedule();
+
   // Initialize backup system
   backupService.scheduleAutoBackup();
 

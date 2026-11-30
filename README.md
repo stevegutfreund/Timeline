@@ -27,3 +27,9 @@ All of these are git-ignored, as is `.env`. Shape of `events.json`:
 ```
 
 Files ending in `.depr` are no longer used and will be deleted; they are git-ignored.
+
+## Phone copy (Google Apps Script)
+
+The phone's filter only lets Google sites through, so a read-only copy of the page is hosted as an Apps Script web app in the owner's Google account (`/dev` URL, opens only for the owner). `phone/sync.js` bakes `events.json` into `services/events.html` and pushes it with [clasp](https://github.com/google/clasp); the server runs it ~15 s after each save and on startup, and skips the push when nothing changed.
+
+One-time setup: `npm i -g @google/clasp`, `clasp login`, turn on the Apps Script API at https://script.google.com/home/usersettings, then `node phone/sync.js --setup` (prints the phone URL). `phone/gas/`, `phone/.clasp.json` and `phone/state.json` hold data/ids and are git-ignored.
