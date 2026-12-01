@@ -477,7 +477,12 @@
   .lifebar .track { position: absolute; top: 12px; left: 0; right: 0; height: 10px; border-radius: 5px; background: var(--life-bg); }
   .lifebar .mk { position: absolute; top: 9px; width: 4px; height: 16px; border-radius: 2px; margin-left: -2px; background: var(--c); }
   .lifebar .end { position: absolute; top: 26px; font-size: 10.5px; color: var(--muted); }
-  .drawer-foot { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+  .drawer-foot { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .drawer-foot .sp { flex: 1; }
+  .drawer-foot .icon-btn[hidden] { display: none; }
+  .icon-btn.danger:hover { color: var(--death); border-color: color-mix(in srgb, var(--death) 40%, var(--line)); background: var(--death-soft); }
+  .link-note { font-size: 12.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 8px; padding: 8px 10px; display: flex; gap: 8px; align-items: baseline; }
+  .link-note[hidden] { display: none; }
 
   /* ---------- Modal ---------- */
   .modal-wrap { position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(15, 14, 12, .38); }
@@ -703,6 +708,9 @@
     <div class="drawer-foot">
       <button class="btn btn-primary" id="dLocate"><i class="fas fa-location-crosshairs"></i> הצג בציר הזמן</button>
       <button class="btn" id="dCalc" title="חישוב שנים מאירוע זה"><i class="fas fa-ruler-horizontal"></i> חישוב מכאן</button>
+      <span class="sp"></span>
+      <button class="icon-btn" id="dEdit" title="עריכת האירוע (E)" hidden><i class="fas fa-pen"></i></button>
+      <button class="icon-btn danger" id="dDel" title="מחיקת האירוע" hidden><i class="fas fa-trash-can"></i></button>
     </div>
   </aside>
 
@@ -711,7 +719,7 @@
     <form class="modal" id="addForm" autocomplete="off">
       <div class="modal-head">
         <div>
-          <h2>אירוע חדש</h2>
+          <h2 id="mTitle">אירוע חדש</h2>
           <p>השנה לפי מניין לבריאת העולם</p>
         </div>
         <button type="button" class="icon-btn" data-close><i class="fas fa-xmark"></i></button>
@@ -727,9 +735,10 @@
         </div>
         <div class="field">
           <label for="fRefs">מקורות</label>
-          <input class="input" id="fRefs" placeholder="שמות יט א, שמות כ א" />
-          <div class="hint">הפרדה בפסיקים</div>
+          <textarea class="input" id="fRefs" rows="3" placeholder="שמות יט א&#10;שמות כ א"></textarea>
+          <div class="hint">מקור אחד בכל שורה</div>
         </div>
+        <div class="link-note" id="fLinkNote" hidden><i class="fas fa-link"></i><span>האירוע מקושר לדמות באילן היוחסין. השינוי כאן לא יעדכן את האילן.</span></div>
         <div class="preview" id="fPreview">הזינו שנה כדי לראות את מיקום האירוע בציר.</div>
       </div>
       <div class="modal-foot">
@@ -1627,6 +1636,7 @@
   }
 
   function showDrawer() {
+    $('#dEdit').hidden = $('#dDel').hidden = current?.kind !== 'ev';
     drawer.classList.add('show'); drawer.setAttribute('aria-hidden', 'false');
     if (innerWidth <= 760) scrim.classList.add('show');
     $('#dBody').scrollTop = 0;
@@ -1667,18 +1677,25 @@
 
   // ================= ADD MODAL =================
   const modal = $('#modal');
-  function openModal() {
+  let editingId = null; // set while the modal edits an existing event
+  function openModal(ev = null) {
+    editingId = ev ? ev.id : null;
+    $('#addForm').reset();
+    $('#mTitle').textContent = ev ? 'עריכת אירוע' : 'אירוע חדש';
+    $('#fLinkNote').hidden = !(ev && ev.member);
+    if (ev) { $('#fYear').value = ev.year; $('#fText').value = ev.text; $('#fRefs').value = ev.refs.join('\n'); }
     modal.classList.add('show');
-    $('#addForm').reset(); updatePreview();
-    setTimeout(() => $('#fYear').focus(), 40);
+    updatePreview();
+    setTimeout(() => (ev ? $('#fText') : $('#fYear')).focus(), 40);
   }
   function closeModal() { modal.classList.remove('show'); }
-  $('#addBtn').onclick = openModal;
+  $('#addBtn').onclick = () => openModal();
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) closeModal(); });
   function updatePreview() {
     const y = parseInt($('#fYear').value, 10);
     if (isNaN(y)) { $('#fPreview').innerHTML = 'הזינו שנה כדי לראות את מיקום האירוע בציר.'; return; }
-    const before = [...EVENTS].reverse().find(e => e.year <= y), after = EVENTS.find(e => e.year > y);
+    const others = EVENTS.filter(e => e.id !== editingId);
+    const before = [...others].reverse().find(e => e.year <= y), after = others.find(e => e.year > y);
     const ppl = alive(y).map(p => `${p.name} (${y - p.birth.year})`);
     $('#fPreview').innerHTML = `<b>${heYear(y) || y}</b> · ${esc(eraOf(y).name)}<br>
       ${before ? `אחרי: ${esc(before.text)} (${before.year})` : ''}${before && after ? ' · ' : ''}${after ? `לפני: ${esc(after.text)} (${after.year})` : ''}
@@ -1689,11 +1706,12 @@
     e.preventDefault();
     const year = parseInt($('#fYear').value, 10), text = $('#fText').value.trim();
     if (isNaN(year) || !text) return toast('יש למלא שנה ותיאור', 'err');
-    const references = $('#fRefs').value.split(',').map(s => s.trim()).filter(Boolean);
+    const references = $('#fRefs').value.split('\n').map(s => s.trim()).filter(Boolean);
+    const id = editingId;
     const btn = $('#fSave'); btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> שומר…';
     try {
-      const res = await fetch(`${API_BASE}/events`, {
-        method: 'POST',
+      const res = await fetch(`${API_BASE}/events` + (id ? '/' + id : ''), {
+        method: id ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
         body: JSON.stringify({ year, text, references }),
       });
@@ -1701,13 +1719,13 @@
       if (!res.ok) throw new Error(body.message || body.error || 'שגיאה בשמירה');
       closeModal();
       await loadData(); renderAll();
-      toast('האירוע נשמר');
+      toast(id ? 'השינויים נשמרו' : 'האירוע נשמר');
       if (body.uuid && BY_ID.has(body.uuid)) {
         setView('timeline');
         requestAnimationFrame(() => { focusYear(year, 4); openEvent(body.uuid); });
       }
     } catch (err) {
-      toast(/DUPLI/i.test(err.message) ? 'אירוע זהה כבר קיים' : err.message, 'err');
+      toast(/already in system|DUPLI/i.test(err.message) ? 'אירוע זהה כבר קיים' : err.message, 'err');
     } finally {
       btn.disabled = false; btn.innerHTML = '<i class="fas fa-check"></i> שמירה';
     }
@@ -1756,6 +1774,20 @@
   }
   function closeCalc() { calcModal.classList.remove('show'); }
   $('#calcBtn').onclick = () => openCalc();
+  $('#dEdit').onclick = () => { if (current?.kind === 'ev') openModal(BY_ID.get(current.id)); };
+  $('#dDel').onclick = async () => {
+    if (current?.kind !== 'ev') return;
+    const e = BY_ID.get(current.id);
+    if (!confirm(`למחוק את "${e.text}" (${e.year})?\nעותק גיבוי נשמר בשרת לפני המחיקה.`)) return;
+    try {
+      const res = await fetch(`${API_BASE}/events/${e.id}`, { method: 'DELETE', headers: { 'Authorization': 'Bearer ' + TOKEN } });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || body.error || 'שגיאה במחיקה');
+      closeDrawer();
+      await loadData(); renderAll();
+      toast('האירוע נמחק');
+    } catch (err) { toast(err.message, 'err'); }
+  };
   $('#dCalc').onclick = () => { if (current?.kind === 'ev') openCalc(BY_ID.get(current.id)); };
   calcModal.addEventListener('click', e => { if (e.target === calcModal || e.target.closest('[data-close]')) closeCalc(); });
   ['#cFrom', '#cTo'].forEach(s => $(s).addEventListener('input', calcUpdate));
@@ -1791,6 +1823,7 @@
     if (e.ctrlKey && e.key === '2') { e.preventDefault(); return setView('list'); }
     if (e.key === '/') { e.preventDefault(); setView('list'); return $('#q').focus(); }
     if (e.key.toLowerCase() === 'n') { e.preventDefault(); return openModal(); }
+    if ((e.key.toLowerCase() === 'e' || e.key === 'ק') && current?.kind === 'ev' && drawer.classList.contains('show')) { e.preventDefault(); return openModal(BY_ID.get(current.id)); }
     if (drawer.classList.contains('show') && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); return stepDrawer(e.key === 'ArrowDown' ? 1 : -1); }
     if (!$('#view-timeline').classList.contains('active')) return;
     if (e.key === '+' || e.key === '=') zoomAt(W / 2, 1.4);

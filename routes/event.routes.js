@@ -55,6 +55,34 @@ router.route({
 
 router.route({
   topic: "",
+  method: "put",
+  route: "/:uuid",
+  params: Joi.object({ uuid: Joi.string().guid().required() }),
+  body: Joi.object({
+    year: Joi.number().integer().required(),
+    text: Joi.string().required(),
+    references: Joi.array().items(Joi.string()).optional(),
+  }),
+  cbs: [requireAuth, eventCtrl.updateEvent],
+  authorization: false,
+  example: {
+    params: { uuid: "5d0420de-e6c6-4329-86b5-a3abaef65c76" },
+    body: { year: 2928, text: "תחילת בניין בית המקדש הראשון", references: ["מלכים א ו א"] },
+  },
+});
+
+router.route({
+  topic: "",
+  method: "delete",
+  route: "/:uuid",
+  params: Joi.object({ uuid: Joi.string().guid().required() }),
+  cbs: [requireAuth, eventCtrl.deleteEvent],
+  authorization: false,
+  example: { params: { uuid: "5d0420de-e6c6-4329-86b5-a3abaef65c76" } },
+});
+
+router.route({
+  topic: "",
   method: "post",
   name: "dump",
   route: "/dump",

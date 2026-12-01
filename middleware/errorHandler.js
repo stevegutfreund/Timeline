@@ -3,6 +3,7 @@ const FILE = "ERRORHANDLER";
 const STATUS_CODE = {
   SUCCESS: 200,
   CLIENT_ERROR: 400,
+  NOT_FOUND: 404,
   SERVER_ERROR: 500,
 };
 
@@ -14,6 +15,7 @@ const INTERNAL_ERRORS = {
   BAD_PARAMETERS: 4,
   NOT_IMPLEMENTED: 5,
   DUPLIACTE_EVENT: 6,
+  NOT_FOUND: 7,
 };
 
 const INTERNAL_ERRORS_STR = {
@@ -24,6 +26,7 @@ const INTERNAL_ERRORS_STR = {
   4: "Wrong use of parameters",
   5: "Not implemented",
   6: "Event already in system",
+  7: "Not found",
 };
 
 class ExError extends Error {

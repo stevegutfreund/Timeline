@@ -132,6 +132,55 @@ async function add(params) {
   return await params;
 }
 
+// Shared checks for add() and update(): sanitizes text/references in place.
+function validate(params) {
+  if (params.text) params.text = sanitizeInput(params.text);
+  if (typeof params.year !== "number" || !Number.isInteger(params.year)) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.BAD_PARAMETERS, "Year is required and must be a number");
+  }
+  if (params.year < 0 || params.year > 10000) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.BAD_PARAMETERS, "Year must be between 0 and 10000");
+  }
+  if (!params.text) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.BAD_PARAMETERS, "Event text is required");
+  }
+  if (params.text.length > 500) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.BAD_PARAMETERS, "Event text must be less than 500 characters");
+  }
+  if (Array.isArray(params.references)) {
+    params.references = params.references.map((ref) => sanitizeInput(ref)).filter(Boolean);
+  }
+}
+
+function findOrThrow(id) {
+  const event = EVENTS.find((e) => e.uuid === id);
+  if (!event) throw new ExError(STATUS_CODE.NOT_FOUND, INTERNAL_ERRORS.NOT_FOUND, "event " + id);
+  return event;
+}
+
+// Changes year/text/references only. Links (memberUuid, eventType, spanId...) are kept.
+async function update(id, params) {
+  logger.info(`[${FILE}] update called for ${id}`);
+  const event = findOrThrow(id);
+  const next = { year: params.year, text: params.text, references: params.references || [] };
+  validate(next);
+  if (EVENTS.some((e) => e !== event && e.text === next.text && e.year === next.year)) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.DUPLIACTE_EVENT);
+  }
+  event.year = next.year;
+  event.text = next.text;
+  if (next.references.length) event.references = next.references;
+  else delete event.references;
+  return { ...event };
+}
+
+async function remove(id) {
+  logger.info(`[${FILE}] remove called for ${id}`);
+  const event = findOrThrow(id);
+  EVENTS.splice(EVENTS.indexOf(event), 1);
+  return { ...event };
+}
+
 async function load() {
   logger.info(`[${FILE}] load called`);
 
@@ -167,20 +216,15 @@ async function dump() {
 
 async function getAllEvents() {
   logger.info(`[${FILE}] getAllEvents called`);
-  return EVENTS.map((event) => {
-    return {
-      year: event.year,
-      text: event.text,
-      tags: event.tags,
-      references: event.references,
-      uuid: event.uuid,
-    };
-  });
+  // Full copies: backups must keep the member/span links too.
+  return EVENTS.map((event) => ({ ...event }));
 }
 
 module.exports = {
   get,
   add,
+  update,
+  remove,
   load,
   dump,
   getAllEvents,
