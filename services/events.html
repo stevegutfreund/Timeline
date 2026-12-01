@@ -242,6 +242,31 @@
     border-top: 1px solid var(--line-strong); border-bottom: 1px solid var(--line);
     background: var(--surface-2);
   }
+  /* the axis doubles as the divider between the two halves: drag it up/down */
+  .axis { cursor: row-resize; touch-action: none; }
+  .axis-grip {
+    position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 3;
+    width: 30px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+    background: var(--surface); border: 1px solid var(--line-strong); color: var(--muted);
+    font-size: 11px; pointer-events: none; box-shadow: var(--shadow-sm);
+  }
+  .stage.splitting .axis-grip, .axis:hover .axis-grip { color: var(--accent); border-color: var(--accent); }
+  .stage.splitting { cursor: row-resize; }
+  .focus-exit { display: none; }
+  /* focus mode: hide the app bar + toolbar so the timeline gets the whole screen */
+  body.tl-focus .appbar, body.tl-focus .tl-toolbar { display: none; }
+  body.tl-focus .tl-card { margin: 0; border-radius: 0; border-width: 0; }
+  body.tl-focus .focus-exit {
+    display: grid; place-items: center; position: absolute; left: 8px; top: 34px; z-index: 6;
+    width: 34px; height: 34px; border-radius: 9px; background: var(--surface); color: var(--ink-2);
+    border: 1px solid var(--line-strong); box-shadow: var(--shadow);
+  }
+  body.tl-focus .focus-exit + .focus-zoom { display: flex; }
+  .focus-zoom { display: none; position: absolute; left: 8px; top: 74px; z-index: 6; flex-direction: column; gap: 6px; }
+  .focus-zoom button {
+    width: 34px; height: 34px; border-radius: 9px; background: var(--surface); color: var(--ink-2);
+    border: 1px solid var(--line-strong); box-shadow: var(--shadow); display: grid; place-items: center;
+  }
   .tick { position: absolute; top: 0; height: 6px; width: 1px; background: var(--line-strong); }
   .tick.minor { height: 4px; opacity: .7; }
   .tick-label { position: absolute; top: 9px; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -525,6 +550,26 @@
     .drawer.show { transform: none; }
     .d-title { font-size: 22px; }
   }
+  /* phone in landscape: little height, so everything above the timeline goes on one compact row */
+  @media (max-height: 520px) {
+    .appbar { flex-wrap: nowrap; padding: 6px 12px; gap: 8px; }
+    .brand h1, .brand p { display: none; }
+    .brand-mark { width: 30px; height: 30px; }
+    .appbar .seg { order: 0; width: auto; flex: 1; }
+    .appbar .seg button { height: 30px; }
+    .btn-add { height: 30px; width: 30px; padding: 0; }
+    .btn-add span { display: none; }
+    .tl-toolbar { flex-wrap: nowrap; padding: 6px 12px; gap: 8px; }
+    .eras-nav { order: 0; flex-basis: auto; }
+    .tool-group { width: auto; }
+    .tool-group .icon-btn, .cyc-toggle, .year-jump input { height: 30px; }
+    .year-jump input { width: 80px; }
+    .chip { height: 28px; }
+    .tl-card { margin: 0 8px 6px; }
+    .minimap { height: 38px; }
+    .mm-lab { display: none; }
+    .tl-hint { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -566,6 +611,7 @@
           <button class="icon-btn" id="zoomOut" title="התרחק (−)"><i class="fas fa-minus"></i></button>
           <button class="icon-btn" id="zoomIn" title="התקרב (+)"><i class="fas fa-plus"></i></button>
           <button class="icon-btn" id="zoomFit" title="הצג הכל (0)"><i class="fas fa-expand"></i></button>
+          <button class="icon-btn" id="focusBtn" title="מסך מלא לציר (F)"><i class="fas fa-up-right-and-down-left-from-center"></i></button>
           <span class="divider"></span>
           <button class="icon-btn" id="calcBtn" title="חישוב שנים בין אירועים (M)"><i class="fas fa-ruler-horizontal"></i></button>
         </div>
@@ -579,6 +625,8 @@
           <div class="lane lane-lives" id="laneLives"><span class="lane-tag" style="position:sticky;float:right;margin:8px 10px 0 0;top:8px">דמויות ושנות חיים</span><div class="lives-inner" id="livesLayer"></div></div>
           <div class="crosshair" id="cross"></div>
           <div class="cross-label" id="crossLabel"></div>
+          <button class="focus-exit" id="focusExit" title="יציאה ממסך מלא (F)"><i class="fas fa-down-left-and-up-right-to-center"></i></button>
+          <div class="focus-zoom"><button id="fzIn" title="התקרב"><i class="fas fa-plus"></i></button><button id="fzOut" title="התרחק"><i class="fas fa-minus"></i></button><button id="fzFit" title="הצג הכל"><i class="fas fa-expand"></i></button></div>
           <div class="tl-hint"><i class="fas fa-computer-mouse"></i> גלגלת לזום · גרירה להזזה · לחיצה לפרטים</div>
           <div class="loading" id="loading"><span><i class="fas fa-circle-notch fa-spin"></i> טוען אירועים…</span></div>
         </div>
@@ -966,7 +1014,7 @@
     }
     if (flashYear != null) g += `<div class="flash" style="left:${X(flashYear) - 1}px"></div>`;
     grid.innerHTML = g;
-    axis.innerHTML = ax;
+    axis.innerHTML = ax + '<span class="axis-grip"><i class="fas fa-grip-lines"></i></span>';
 
     // era strip
     eraStrip.innerHTML = ERAS.map(e => {
@@ -1135,12 +1183,33 @@
 
   // ----- interaction -----
   const pointers = new Map();
-  let drag = null;
+  let drag = null, split = null, SPLIT = null;
+  function setSplit(pct) { SPLIT = pct; laneEvents.style.flex = pct == null ? '' : `0 0 ${pct.toFixed(2)}%`; }
+  try { const v = parseFloat(localStorage.getItem('timeline.split')); if (v > 5 && v < 95) setSplit(v); } catch (_) {}
+  // double-tap / double-click the axis: back to the default split
+  axis.addEventListener('dblclick', () => { setSplit(null); try { localStorage.removeItem('timeline.split'); } catch (_) {} render(); });
+
+  function setFocus(on) {
+    document.body.classList.toggle('tl-focus', on);
+    try { localStorage.setItem('timeline.focus', on ? '1' : '0'); } catch (_) {}
+    requestAnimationFrame(render);
+  }
+  // these buttons sit inside the stage: keep the stage's pointer capture from swallowing their clicks
+  document.querySelectorAll('#focusExit, .focus-zoom button').forEach(b => b.addEventListener('pointerdown', e => e.stopPropagation()));
+  $('#focusBtn').onclick = () => setFocus(true);
+  $('#focusExit').onclick = () => setFocus(false);
+  try { if (localStorage.getItem('timeline.focus') === '1') document.body.classList.add('tl-focus'); } catch (_) {}
   stage.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.target === laneLives && e.offsetX > laneLives.clientWidth) return; // scrollbar
     cancelAnimationFrame(anim);
     stage.setPointerCapture(e.pointerId);
+    if (pointers.size === 0 && e.target.closest('#axis')) {
+      // drag the axis up/down to resize the events half vs. the people half
+      split = { y: e.clientY, h0: laneEvents.offsetHeight, pid: e.pointerId };
+      stage.classList.add('splitting'); hideTip();
+      return;
+    }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const hit = e.target.closest('[data-ev],[data-person],[data-era],[data-span]');
     if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, moved: false, hit };
@@ -1155,6 +1224,14 @@
   }
   stage.addEventListener('pointermove', e => {
     const rect = stage.getBoundingClientRect();
+    if (split) {
+      if (e.pointerId !== split.pid) return;
+      const avail = stage.clientHeight;
+      const h = clamp(split.h0 + e.clientY - split.y, 40, avail - eraStrip.offsetHeight - axis.offsetHeight - 40);
+      setSplit(h / avail * 100);
+      render();
+      return;
+    }
     if (pointers.has(e.pointerId)) {
       const prev = pointers.get(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1191,6 +1268,11 @@
     crossLabel.textContent = `${yr}${yr ? ' · ' + heYear(yr) : ''}${cyc && cyc.kind !== 'plain' ? ' · ' + cyc.short : ''}`;
   });
   function endPointer(e) {
+    if (split && e.pointerId === split.pid) {
+      split = null; stage.classList.remove('splitting');
+      try { localStorage.setItem('timeline.split', String(SPLIT)); } catch (_) {}
+      return;
+    }
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinch = null;
@@ -1284,6 +1366,9 @@
   $('#zoomIn').onclick = () => animateTo(view.c, clamp(view.ppy * 1.8, fitPpy(), maxPpy()), 300);
   $('#zoomOut').onclick = () => animateTo(view.c, clamp(view.ppy / 1.8, fitPpy() * .85, maxPpy()), 300);
   $('#zoomFit').onclick = () => { fitAll(); setEraChip('all'); };
+  $('#fzIn').onclick = () => $('#zoomIn').click();
+  $('#fzOut').onclick = () => $('#zoomOut').click();
+  $('#fzFit').onclick = () => $('#zoomFit').click();
   $('#bdToggle').checked = SHOW_BD;
   $('#bdToggle').onchange = e => {
     SHOW_BD = e.target.checked;
@@ -1692,6 +1777,7 @@
     document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
     document.querySelectorAll('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
     history.replaceState(null, '', '#' + v);
+    if (v !== 'timeline' && document.body.classList.contains('tl-focus')) setFocus(false);
     if (v === 'timeline') requestAnimationFrame(render); else { renderList(); }
   }
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => setView(b.dataset.view));
@@ -1710,6 +1796,7 @@
     if (e.key === '+' || e.key === '=') zoomAt(W / 2, 1.4);
     else if (e.key === '-') zoomAt(W / 2, 1 / 1.4);
     else if (e.key === '0') fitAll();
+    else if (e.key.toLowerCase() === 'f') setFocus(!document.body.classList.contains('tl-focus'));
     else if (e.key === 'ArrowLeft') { view.c += 120 / view.ppy; render(); }
     else if (e.key === 'ArrowRight') { view.c -= 120 / view.ppy; render(); }
   });
