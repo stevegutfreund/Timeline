@@ -39,6 +39,7 @@ router.route({
   route: "/",
   body: Joi.object({
     year: Joi.number().integer().required(),
+    yearTo: Joi.number().integer().allow(null).optional(),
     text: Joi.string().optional(),
     references: Joi.array().items(Joi.string()).optional(),
   }),
@@ -60,6 +61,7 @@ router.route({
   params: Joi.object({ uuid: Joi.string().guid().required() }),
   body: Joi.object({
     year: Joi.number().integer().required(),
+    yearTo: Joi.number().integer().allow(null).optional(),
     text: Joi.string().required(),
     references: Joi.array().items(Joi.string()).optional(),
   }),

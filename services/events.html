@@ -290,6 +290,13 @@
     cursor: pointer;
   }
   .ev-dot:hover { transform: scale(1.35); }
+  /* uncertain year: the event happened somewhere in [year, yearTo] */
+  .ev-range { position: absolute; bottom: 0; height: 5px; border-radius: 3px; pointer-events: none;
+    background: color-mix(in srgb, var(--c, var(--event)) 30%, transparent); border: 1px dashed var(--c, var(--event)); border-bottom: 0; }
+  .life-fuzz { position: absolute; height: 22px; border-radius: 6px; pointer-events: none; z-index: 1;
+    background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 30%, transparent) 0 3px, transparent 3px 7px);
+    border: 1px dashed color-mix(in srgb, var(--c) 70%, transparent); }
+  .life.fz-b::before, .life.fz-d::after { opacity: .35; }
 
   /* lifespans */
   .life {
@@ -466,10 +473,10 @@
   .person-chip:hover { border-color: var(--life); color: var(--life-ink); }
   .person-chip small { color: var(--muted); font-variant-numeric: tabular-nums; }
   .mini-list { display: flex; flex-direction: column; }
-  .mini { display: grid; grid-template-columns: 52px 10px 1fr auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 8px; text-align: right; width: 100%; font-size: 13px; }
+  .mini { display: grid; grid-template-columns: 58px 10px 1fr auto; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 8px; text-align: right; width: 100%; font-size: 13px; }
   .mini:hover { background: var(--surface-2); }
   .mini.cur { background: var(--accent-soft); }
-  .mini .y { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); text-align: left; direction: ltr; }
+  .mini .y { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink-2); text-align: left; direction: ltr; white-space: nowrap; }
   .mini .d { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
   .mini .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mini .r { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -730,6 +737,11 @@
           <input class="input num" id="fYear" type="number" inputmode="numeric" min="0" max="10000" required style="direction:ltr;text-align:right" />
         </div>
         <div class="field">
+          <label for="fYearTo">עד שנה</label>
+          <input class="input num" id="fYearTo" type="number" inputmode="numeric" min="0" max="10000" style="direction:ltr;text-align:right" />
+          <div class="hint">רק כשהשנה המדויקת אינה ידועה: האירוע היה בין השנה שלמעלה לשנה זו</div>
+        </div>
+        <div class="field">
           <label for="fText">תיאור האירוע <span class="req">*</span></label>
           <textarea class="input" id="fText" maxlength="500" required placeholder="למשל: מתן תורה"></textarea>
         </div>
@@ -855,6 +867,16 @@
     if (!s) return pre;
     return pre + (s.length === 1 ? s + '׳' : s.slice(0, -1) + '״' + s.slice(-1));
   }
+  // Uncertain years: an event may carry yearTo (happened somewhere in [year, yearTo]).
+  // ranges are wrapped in LRI…PDI so "2229–2234" doesn't flip inside Hebrew text
+  const LTR = t => `⁦${t}⁩`;
+  const yrs = e => e.yearTo ? LTR(`${e.year}–${e.yearTo}`) : String(e.year);
+  const heYrs = e => e.yearTo ? `${heYear(e.year)}–${heYear(e.yearTo)}` : heYear(e.year);
+  const yrsShort = e => { // 2229–2234 -> 2229–34
+    if (!e.yearTo) return String(e.year);
+    const a = String(e.year), b = String(e.yearTo);
+    return LTR(a.length === b.length && a.slice(0, -2) === b.slice(0, -2) ? `${a}–${b.slice(-2)}` : `${a}–${b}`);
+  };
   const eraOf = y => { let e = ERAS[0]; for (const x of ERAS) if (y >= x.from) e = x; return e; };
 
   function toast(msg, kind = 'ok') {
@@ -878,7 +900,7 @@
     EVENTS = raw.map(e => {
       const text = decode(e.text);
       const type = e.eventType || (/^לידת\s/.test(text) ? 'birth' : /^(פטירת|מות)\s/.test(text) ? 'death' : 'event');
-      return { id: e.uuid, year: +e.year, text, refs: (e.references || []).map(decode).filter(Boolean), type, member: e.memberUuid || null,
+      return { id: e.uuid, year: +e.year, yearTo: e.yearTo != null && +e.yearTo > +e.year ? +e.yearTo : null, text, refs: (e.references || []).map(decode).filter(Boolean), type, member: e.memberUuid || null,
         personName: e.personName ? decode(e.personName) : '',
         span: e.spanId ? { id: e.spanId, role: e.spanRole, name: e.spanName ? decode(e.spanName) : '' } : null };
     }).sort((a, b) => a.year - b.year || (a.type === 'birth' ? -1 : 0) - (b.type === 'birth' ? -1 : 0));
@@ -931,6 +953,12 @@
   const OPEN_LIFE = 120;
   const alive = y => PEOPLE.filter(p => p.birth && p.birth.year <= y && (p.end != null ? p.end >= y : y - p.birth.year <= OPEN_LIFE));
   const lifespan = p => p.birth && p.death ? p.death.year - p.birth.year : null;
+  // Lifespan for display: a range when birth or death year is uncertain.
+  const lifeTxt = p => {
+    if (!p.birth || !p.death) return null;
+    const lo = p.death.year - (p.birth.yearTo || p.birth.year), hi = (p.death.yearTo || p.death.year) - p.birth.year;
+    return lo === hi ? String(lo) : LTR(`${Math.max(0, lo)}–${hi}`);
+  };
 
   function renderStats() {
     const span = DMAX - DMIN;
@@ -1049,12 +1077,13 @@
     let html = '', hidden = 0;
     for (const e of POINTS) {
       const x = X(e.year);
-      const w = Math.min(230, 9 + 10 + textW(String(e.year), yfont) + 7 + textW(e.text, font) + 4);
+      const w = Math.min(230, 9 + 10 + textW(yrs(e), yfont) + 7 + textW(e.text, font) + 4);
       let row = -1;
       for (let r = 0; r < maxRows; r++) {
         if (rowsLeft[r] === undefined || x + 6 < rowsLeft[r]) { row = r; break; }
       }
       const t = TYPE[e.type];
+      if (e.yearTo && x > -260 && X(e.yearTo) < W + 260) html += `<div class="ev-range" style="left:${X(e.yearTo)}px;width:${Math.max(2, x - X(e.yearTo))}px;--c:${t.c}"></div>`;
       if (x < -260 || x > W + 260) { if (row >= 0) rowsLeft[row] = x - w; continue; }
       if (row < 0) {
         hidden++;
@@ -1065,7 +1094,7 @@
       const bottom = BASE + row * ROW;
       html += `<div class="stem" style="left:${x}px;height:${bottom}px"></div>
         <div class="ev-card${selected === e.id ? ' sel' : ''}" data-ev="${e.id}" style="left:${x - w}px;width:${w}px;bottom:${bottom}px;--c:${t.c}">
-          <span class="yr">${e.year}</span><span class="tx">${esc(e.text)}</span></div>`;
+          <span class="yr">${yrs(e)}</span><span class="tx">${esc(e.text)}</span></div>`;
     }
     evLayer.innerHTML = html;
   }
@@ -1101,11 +1130,11 @@
       const open = p.end == null;
       const xl = open ? xr - Math.max(46, 30 * Math.min(view.ppy, 2)) : X(p.end);
       const bw = Math.max(6, xr - xl);
-      const span = lifespan(p);
+      const span = lifeTxt(p);
       const label = p.name;
       const deathOnly = !p.birth;
-      const sub = span != null ? `${span}` : deathOnly ? 'נפ׳ ' + p.end : (open ? 'נ׳ ' + p.start : '');
-      const kind = deathOnly ? ' donly' : '';
+      const sub = span != null ? span : deathOnly ? 'נפ׳ ' + yrs(p.death) : (open ? 'נ׳ ' + yrs(p.birth) : '');
+      const kind = (deathOnly ? ' donly' : '') + (p.birth?.yearTo ? ' fz-b' : '') + (p.death?.yearTo ? ' fz-d' : '');
       const lw = textW(label, font) + (sub ? textW(sub, '400 11px Heebo') + 8 : 0) + 16;
       const inside = bw >= lw;
       const left = inside ? xr - bw : xr - bw - 6 - lw + 8;
@@ -1118,6 +1147,12 @@
       // clip to the viewport (+ a little) so the lane never gets horizontal overflow
       const bl = Math.max(-12, xr - bw), br = Math.min(W + 12, xr);
       html += `<div class="life${open ? ' open' : ''}${kind}${selected === 'p:' + p.id ? ' sel' : ''}" data-person="${p.id}" style="left:${bl}px;width:${Math.max(6, br - bl)}px;top:${top}px"></div>`;
+      // hatched stretch where the birth / death year is only known as a range
+      for (const [ev, c] of [[p.birth, 'var(--birth)'], [p.death, 'var(--death)']]) {
+        if (!ev || !ev.yearTo) continue;
+        const fl = Math.max(-12, X(ev.yearTo)), fr = Math.min(W + 12, X(ev.year));
+        if (fr > fl) html += `<div class="life-fuzz" style="left:${fl}px;width:${Math.max(4, fr - fl)}px;top:${top}px;--c:${c}"></div>`;
+      }
       // inside: hug the birth (right) end, sliding along so it stays on screen
       const lx = inside ? clamp(Math.min(xr, W) - lw - 4, xr - bw + 4, xr - lw - 4) : left;
       html += `<div class="life-label${inside ? '' : ' out'}" data-person="${p.id}" style="left:${lx}px;width:${lw}px;top:${top}px;justify-content:flex-start;padding-right:${inside ? 6 : 0}px">${esc(label)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
@@ -1332,13 +1367,13 @@
       tip.innerHTML = `<b>${esc(s.name)}</b><div class="tm">${s.start.year}${s.end ? '–' + s.end.year : ''}${s.end ? ` · עמד ${s.end.year - s.start.year} שנה` : ''}</div><div class="tm">${esc(s.start.text)}${s.end ? ' ← ' + esc(s.end.text) : ''}</div>`;
     } else if (t.dataset.ev) {
       const ev = BY_ID.get(t.dataset.ev);
-      tip.innerHTML = `<div class="tm">שנת ${ev.year}${ev.year ? ' · ' + heYear(ev.year) : ''} · ${esc(eraOf(ev.year).name)}</div><b>${esc(ev.text)}</b>${ev.refs[0] ? `<div class="tm">${esc(ev.refs[0].slice(0, 80))}</div>` : ''}`;
+      tip.innerHTML = `<div class="tm">${ev.yearTo ? 'בין השנים' : 'שנת'} ${yrs(ev)}${ev.year ? ' · ' + heYrs(ev) : ''} · ${esc(eraOf(ev.year).name)}</div><b>${esc(ev.text)}</b>${ev.refs[0] ? `<div class="tm">${esc(ev.refs[0].slice(0, 80))}</div>` : ''}`;
     } else {
       const p = PERSON_BY_ID.get(t.dataset.person);
-      const s = lifespan(p);
+      const s = lifeTxt(p);
       tip.innerHTML = `<b>${esc(p.name)}</b><div class="tm">${[
-        p.birth ? 'נולד ' + p.birth.year : '',
-        p.death ? 'נפטר ' + p.death.year : '',
+        p.birth ? 'נולד ' + yrs(p.birth) : '',
+        p.death ? 'נפטר ' + yrs(p.death) : '',
         s != null ? `חי ${s} שנה` : ''].filter(Boolean).join(' · ')}</div>`;
     }
     tip.style.display = 'block';
@@ -1516,13 +1551,13 @@
       const t = TYPE[e.type];
       const meta = [];
       if (e.person) {
-        const s = lifespan(e.person);
+        const s = lifeTxt(e.person);
         if (e.type === 'death' && s != null) meta.push(`<span class="tag"><i class="fas fa-hourglass-end"></i>בגיל ${s}</span>`);
         if (e.type === 'birth' && s != null) meta.push(`<span class="tag"><i class="fas fa-hourglass-start"></i>חי ${s} שנה</span>`);
       }
       e.refs.forEach(r => meta.push(`<span class="tag${r.length > 40 ? ' trunc' : ''}" title="${esc(r)}"><i class="fas fa-book-open"></i>${hl(r)}</span>`));
       html += `<button class="row${selectedRow(e) ? ' sel' : ''}" data-ev="${e.id}">
-        <div class="row-year"><b>${e.year}</b><span>${heYear(e.year)}</span></div>
+        <div class="row-year"${e.yearTo ? ` title="בין ${e.year} ל-${e.yearTo}"` : ''}><b>${yrsShort(e)}</b><span>${e.yearTo ? 'שנה משוערת' : heYear(e.year)}</span></div>
         <div class="row-dot" style="--c:${t.c};--s:${t.s}"><i class="fas ${t.icon}"></i></div>
         <div><div class="row-text">${hl(e.text)}</div>${meta.length ? `<div class="row-meta">${meta.join('')}</div>` : ''}</div>
       </button>`;
@@ -1570,7 +1605,7 @@
   function eraPill(y) { const e = eraOf(y); return `<span class="pill" style="--c:var(--ink-2);--s:color-mix(in srgb, ${e.color} 18%, var(--surface))">${esc(e.name)}</span>`; }
 
   function miniRow(e, rel, cur) {
-    return `<button class="mini${cur ? ' cur' : ''}" data-ev="${e.id}"><span class="y">${e.year}</span><span class="d" style="--c:${TYPE[e.type].c}"></span><span class="t">${esc(e.text)}</span><span class="r">${rel}</span></button>`;
+    return `<button class="mini${cur ? ' cur' : ''}" data-ev="${e.id}"><span class="y">${yrsShort(e)}</span><span class="d" style="--c:${TYPE[e.type].c}"></span><span class="t">${esc(e.text)}</span><span class="r">${rel}</span></button>`;
   }
 
   function openEvent(id) {
@@ -1584,7 +1619,8 @@
     const nearby = EVENTS.slice(Math.max(0, idx - 4), idx + 5);
     const people = alive(e.year).filter(p => p !== e.person || e.type !== 'death');
     let h = `<div class="d-title">${esc(e.text)}</div>
-      <div class="d-year"><b>שנת ${e.year}</b><span>${heYear(e.year)}</span><span>· לבריאת העולם</span></div>
+      <div class="d-year"><b>${e.yearTo ? 'בין השנים' : 'שנת'} ${yrs(e)}</b><span>${heYrs(e)}</span><span>· לבריאת העולם</span></div>
+      ${e.yearTo ? `<div class="d-cycle"><i class="fas fa-arrows-left-right"></i>השנה המדויקת אינה ידועה · טווח של ${e.yearTo - e.year + 1} שנים</div>` : ''}
       ${cyc ? `<div class="d-cycle"><i class="fas fa-wheat-awn"></i>${cyc.long}</div>` : ''}
       ${spansAt(e.year).map(s => `<div class="d-cycle"><i class="fas fa-landmark"></i>${esc(s.name)} · ${e === s.start || e === s.end
         ? (e === s.start ? 'תחילת התקופה' : 'סוף התקופה') + (s.end ? ` · ${s.end.year - s.start.year} שנה` : '')
@@ -1596,7 +1632,7 @@
       </div>`;
     if (e.person) {
       const p = e.person, s = lifespan(p);
-      h += `<div class="d-sec"><h4>הדמות</h4><button class="person-chip" data-person="${p.id}"><i class="fas fa-user" style="color:var(--life)"></i>${esc(p.name)}<small>${p.start}–${p.end ?? '?'}${s != null ? ` · ${s} שנה` : ''}</small></button></div>`;
+      h += `<div class="d-sec"><h4>הדמות</h4><button class="person-chip" data-person="${p.id}"><i class="fas fa-user" style="color:var(--life)"></i>${esc(p.name)}<small>${p.birth?.yearTo || p.death?.yearTo ? `${p.birth ? 'נ׳ ' + yrsShort(p.birth) : ''}${p.death ? ' נפ׳ ' + yrsShort(p.death) : ''}${lifeTxt(p) != null ? ` · ${lifeTxt(p)} שנה` : ''}` : `${p.start}–${p.end ?? '?'}${s != null ? ` · ${s} שנה` : ''}`}</small></button></div>`;
     }
     if (e.refs.length) h += `<div class="d-sec"><h4>מקורות והערות <span class="n">${e.refs.length}</span></h4><div class="refs">${e.refs.map(r => `<div class="ref"><i class="fas fa-book-open"></i><div>${esc(r)}</div></div>`).join('')}</div></div>`;
     if (people.length) h += `<div class="d-sec"><h4>בחיים באותה שנה <span class="n">${people.length}</span></h4><div class="people">${people.map(p => `<button class="person-chip" data-person="${p.id}">${esc(p.name)}<small>בן ${e.year - p.birth.year}</small></button>`).join('')}</div></div>`;
@@ -1608,7 +1644,7 @@
   function openPerson(id) {
     const p = PERSON_BY_ID.get(id); if (!p) return;
     current = { kind: 'p', id }; selected = 'p:' + id;
-    const s = lifespan(p);
+    const s = lifespan(p), sTxt = lifeTxt(p);
     const end = p.end ?? p.start;
     $('#dPills').innerHTML = pillHTML(TYPE.person) + eraPill(p.start);
     const during = EVENTS.filter(e => e.year >= p.start && e.year <= end && e.person !== p);
@@ -1617,11 +1653,11 @@
       .sort((a, b) => b.overlap - a.overlap);
     const span = Math.max(1, end - p.start);
     let h = `<div class="d-title">${esc(p.name)}</div>
-      <div class="d-year"><b>${p.start}${p.end != null ? '–' + p.end : ''}</b><span>${heYear(p.start)}${p.end != null ? ' – ' + heYear(p.end) : ''}</span></div>
+      <div class="d-year"><b>${p.birth ? yrs(p.birth) : p.start}${p.death ? ' / ' + yrs(p.death) : ''}</b><span>${p.birth ? heYrs(p.birth) : heYear(p.start)}${p.death ? ' / ' + heYrs(p.death) : ''}</span></div>
       <div class="d-stats">
-        <div class="d-stat"><div class="k">לידה</div><div class="v">${p.birth ? p.birth.year : '—'}</div></div>
-        <div class="d-stat"><div class="k">פטירה</div><div class="v">${p.death ? p.death.year : '—'}</div></div>
-        <div class="d-stat"><div class="k">שנות חיים</div><div class="v">${s ?? '—'}</div></div>
+        <div class="d-stat"><div class="k">לידה</div><div class="v">${p.birth ? yrsShort(p.birth) : '—'}</div></div>
+        <div class="d-stat"><div class="k">פטירה</div><div class="v">${p.death ? yrsShort(p.death) : '—'}</div></div>
+        <div class="d-stat"><div class="k">שנות חיים</div><div class="v">${sTxt ?? '—'}</div></div>
       </div>`;
     if (s) {
       h += `<div class="lifebar"><div class="track"></div>${during.map(e => `<div class="mk" title="${esc(e.year + ' · ' + e.text)}" style="right:${(e.year - p.start) / span * 100}%;--c:${TYPE[e.type].c}"></div>`).join('')}
@@ -1683,7 +1719,7 @@
     $('#addForm').reset();
     $('#mTitle').textContent = ev ? 'עריכת אירוע' : 'אירוע חדש';
     $('#fLinkNote').hidden = !(ev && ev.member);
-    if (ev) { $('#fYear').value = ev.year; $('#fText').value = ev.text; $('#fRefs').value = ev.refs.join('\n'); }
+    if (ev) { $('#fYear').value = ev.year; $('#fYearTo').value = ev.yearTo ?? ''; $('#fText').value = ev.text; $('#fRefs').value = ev.refs.join('\n'); }
     modal.classList.add('show');
     updatePreview();
     setTimeout(() => (ev ? $('#fText') : $('#fYear')).focus(), 40);
@@ -1706,6 +1742,8 @@
     e.preventDefault();
     const year = parseInt($('#fYear').value, 10), text = $('#fText').value.trim();
     if (isNaN(year) || !text) return toast('יש למלא שנה ותיאור', 'err');
+    const yt = parseInt($('#fYearTo').value, 10), yearTo = isNaN(yt) || yt === year ? null : yt;
+    if (yearTo !== null && yearTo < year) return toast('"עד שנה" לא יכולה להיות לפני השנה', 'err');
     const references = $('#fRefs').value.split('\n').map(s => s.trim()).filter(Boolean);
     const id = editingId;
     const btn = $('#fSave'); btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> שומר…';
@@ -1713,7 +1751,7 @@
       const res = await fetch(`${API_BASE}/events` + (id ? '/' + id : ''), {
         method: id ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN },
-        body: JSON.stringify({ year, text, references }),
+        body: JSON.stringify({ year, yearTo, text, references }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.message || body.error || 'שגיאה בשמירה');

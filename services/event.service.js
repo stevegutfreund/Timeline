@@ -72,6 +72,21 @@ async function get(text, tags, begin, end, beginText, endText) {
   return { count: events.length, data: events };
 }
 
+// Optional upper bound for an uncertain year: the event happened somewhere in
+// [year, yearTo]. `year` stays the earliest possible year (used for sorting).
+function checkYearTo(params) {
+  if (params.yearTo === undefined || params.yearTo === null || params.yearTo === "" || params.yearTo === params.year) {
+    delete params.yearTo;
+    return;
+  }
+  if (typeof params.yearTo !== "number" || !Number.isInteger(params.yearTo) || params.yearTo > 10000) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.BAD_PARAMETERS, "yearTo must be a whole number up to 10000");
+  }
+  if (params.yearTo < params.year) {
+    throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.BAD_PARAMETERS, "yearTo must not be before year");
+  }
+}
+
 async function add(params) {
   logger.info(`[${FILE}] add called`);
 
@@ -108,6 +123,8 @@ async function add(params) {
       "Event text must be less than 500 characters"
     );
   }
+
+  checkYearTo(params);
 
   // Sanitize references array if provided
   if (params.references && Array.isArray(params.references)) {
@@ -162,13 +179,16 @@ function findOrThrow(id) {
 async function update(id, params) {
   logger.info(`[${FILE}] update called for ${id}`);
   const event = findOrThrow(id);
-  const next = { year: params.year, text: params.text, references: params.references || [] };
+  const next = { year: params.year, yearTo: params.yearTo, text: params.text, references: params.references || [] };
   validate(next);
+  checkYearTo(next);
   if (EVENTS.some((e) => e !== event && e.text === next.text && e.year === next.year)) {
     throw new ExError(STATUS_CODE.CLIENT_ERROR, INTERNAL_ERRORS.DUPLIACTE_EVENT);
   }
   event.year = next.year;
   event.text = next.text;
+  if (next.yearTo !== undefined) event.yearTo = next.yearTo;
+  else delete event.yearTo;
   if (next.references.length) event.references = next.references;
   else delete event.references;
   return { ...event };
